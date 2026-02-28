@@ -25,3 +25,5 @@ pip3 install Flask==2.3.3
 pip3 install flask-cors
 pip3 install Flask-MySQLdb
 pip install Flask-SQLAlchemy
+
+pip3 install pymysql requests flask-consulate consulate

@@ -1,7 +1,13 @@
-class Config:
-    MYSQL_HOST = 'localhost'
-    MYSQL_USER = 'root'
-    MYSQL_PASSWORD = 'root'
-    MYSQL_DB = 'myflaskapp'
-    SQLALCHEMY_DATABASE_URI = f'mysql://{MYSQL_USER}:{MYSQL_PASSWORD}@{MYSQL_HOST}/{MYSQL_DB}'
+import os
 
+class Config:
+    SECRET_KEY = os.getenv("SECRET_KEY", "secret123")
+
+    SQLALCHEMY_DATABASE_URI = os.getenv(
+        "DATABASE_URL",
+        "mysql+pymysql://root:root@users_db:3306/users_db"
+    )
+    SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+    CONSUL_HOST = os.getenv("CONSUL_HOST", "consul")
+    CONSUL_PORT = int(os.getenv("CONSUL_PORT", "8500"))

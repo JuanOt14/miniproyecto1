@@ -1,79 +1,133 @@
 from flask import Blueprint, request, jsonify, session
-from orders.models.order_model import Order
+from orders.models.order_model import Order, OrderItem
 from db.db import db
 import requests
 import os
 
-order_controller = Blueprint('order_controller', __name__)
+order_controller = Blueprint("order_controller", __name__)
 
-@order_controller.route('/api/orders', methods=['GET'])
+def discover_service_url(service_name: str) -> str:
+    consul_host = os.getenv("CONSUL_HOST", "consul")
+    consul_port = os.getenv("CONSUL_PORT", "8500")
+    url = f"http://{consul_host}:{consul_port}/v1/health/service/{service_name}?passing=true"
+
+    try:
+        r = requests.get(url, timeout=3)
+        r.raise_for_status()
+        data = r.json()
+    except Exception:
+        raise RuntimeError("No se pudo consultar Consul")
+
+    if not data:
+        raise RuntimeError(f"Servicio {service_name} no disponible en Consul")
+
+    svc = data[0]["Service"]
+    addr = svc.get("Address") or data[0]["Node"].get("Address")
+    port = svc.get("Port")
+    return f"http://{addr}:{port}"
+
+@order_controller.route("/api/orders", methods=["GET"])
 def get_all_orders():
-    orders = Order.query.all()
+    orders = Order.query.order_by(Order.id.desc()).all()
     return jsonify([o.to_dict() for o in orders]), 200
 
-@order_controller.route('/api/orders/<int:order_id>', methods=['GET'])
+@order_controller.route("/api/orders/<int:order_id>", methods=["GET"])
 def get_order(order_id):
     order = Order.query.get(order_id)
-
     if not order:
         return jsonify({"message": "Orden no encontrada"}), 404
-
     return jsonify(order.to_dict()), 200
 
-@order_controller.route('/api/orders', methods=['POST'])
+@order_controller.route("/api/orders", methods=["POST"])
 def create_order():
+    data = request.get_json() or {}
 
-    data = request.get_json()
-
-    user_name = session.get('username')
-    user_email = session.get('email')
+    user_name = session.get("username")
+    user_email = session.get("email")
 
     if not user_name or not user_email:
-        return jsonify({'message': 'Información de usuario inválida'}), 400
+        return jsonify({"message": "Información de usuario inválida"}), 400
 
-    products = data.get('products')
+    products = data.get("products")
     if not products or not isinstance(products, list):
-        return jsonify({'message': 'Falta o es inválida la información de los productos'}), 400
+        return jsonify({"message": "Falta o es inválida la información de los productos"}), 400
 
-    total = 0
+    # Descubrir servicio de productos (SIN hardcode)
+    try:
+        product_service_url = discover_service_url("microproducts")
+    except Exception as e:
+        return jsonify({"message": str(e)}), 500
+
+    # 1) Validar todo primero
+    fetched = []
+    total = 0.0
 
     for item in products:
         product_id = item.get("id")
-        quantity = item.get("quantity")
+        qty = item.get("quantity")
 
-        # 🔹 LLAMAR MICROSERVICIO PRODUCTOS
-        product_service_url = os.getenv("PRODUCT_SERVICE_URL")
+        if product_id is None or qty is None:
+            return jsonify({"message": "Bad request"}), 400
 
-        response = requests.get(f"{product_service_url}/api/products/{product_id}")
+        try:
+            qty = int(qty)
+        except:
+            return jsonify({"message": "Bad request"}), 400
 
-        if response.status_code == 404:
+        if qty <= 0:
+            return jsonify({"message": "Bad request"}), 400
+
+        resp = requests.get(f"{product_service_url}/api/products/{product_id}", timeout=5)
+
+        if resp.status_code == 404:
             return jsonify({"message": "Producto no existe"}), 404
 
-        product_data = response.json()
+        if resp.status_code != 200:
+            return jsonify({"message": "Error interno"}), 500
 
-        if product_data["stock"] < quantity:
+        p = resp.json()
+        available = int(p.get("quantity", p.get("stock", 0)))
+
+        if available < qty:
             return jsonify({"message": "Inventario insuficiente"}), 409
 
-        total += product_data["price"] * quantity
+        unit_price = float(p.get("price", 0))
+        subtotal = unit_price * qty
+        total += subtotal
 
-        # 🔹 Actualizar inventario
-        update_response = requests.put(
-            f"{product_service_url}/api/products/{product_id}",
-            json={"stock": product_data["stock"] - quantity}
+        fetched.append({
+            "product_id": int(p["id"]),
+            "product_name": p.get("name"),
+            "unit_price": unit_price,
+            "qty": qty,
+            "new_quantity": available - qty,
+            "subtotal": subtotal
+        })
+
+    # 2) Actualizar inventario
+    for f in fetched:
+        upd = requests.put(
+            f"{product_service_url}/api/products/{f['product_id']}",
+            json={"quantity": f["new_quantity"]},
+            timeout=5
         )
-
-        if update_response.status_code != 200:
+        if upd.status_code != 200:
             return jsonify({"message": "Error actualizando inventario"}), 500
 
-    # 🔹 Crear orden
-    new_order = Order(
-        user_name=user_name,
-        user_email=user_email,
-        total=total
-    )
+    # 3) Guardar orden + items
+    order = Order(user_name=user_name, user_email=user_email, total=total)
+    db.session.add(order)
+    db.session.flush()  # para obtener order.id
 
-    db.session.add(new_order)
+    for f in fetched:
+        db.session.add(OrderItem(
+            order_id=order.id,
+            product_id=f["product_id"],
+            product_name=f["product_name"],
+            unit_price=f["unit_price"],
+            quantity=f["qty"],
+            subtotal=f["subtotal"],
+        ))
+
     db.session.commit()
-
-    return jsonify({"message": "Orden creada exitosamente"}), 201
-
+    return jsonify({"message": "Orden creada exitosamente", "order": order.to_dict()}), 201
