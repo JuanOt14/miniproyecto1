@@ -135,7 +135,7 @@ function loadOrders() {
                 <td>${order.id}</td>
                 <td>${order.user_name}</td>
                 <td>${order.total}</td>
-                <td>${order.created_at}</td>
+                <td>${order.quantity}</td>
             `;
 
             tableBody.appendChild(row);

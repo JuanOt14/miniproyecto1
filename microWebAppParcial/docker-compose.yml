@@ -1,11 +1,11 @@
 services:
   consul:
     image: consul:1.15
-    command: consul agent -server -bootstrap -ui -client=0.0.0.0 -data-dir=/consul/data
+    command: consul agent -ui -dev -client=0.0.0.0 -data-dir=/consul/data
     ports:
       - "8500:8500"
     volumes:
-     - consul_data:/consul/data
+      - consul-data:/consul/data
 
   users_db:
     image: mysql:8.0
@@ -15,6 +15,11 @@ services:
       MYSQL_DATABASE: users_db
     ports:
       - "33061:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -proot || exit 1"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
 
   products_db:
     image: mysql:8.0
@@ -24,6 +29,11 @@ services:
       MYSQL_DATABASE: products_db
     ports:
       - "33062:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -proot || exit 1"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
 
   orders_db:
     image: mysql:8.0
@@ -33,6 +43,11 @@ services:
       MYSQL_DATABASE: orders_db
     ports:
       - "33063:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -proot || exit 1"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
 
   microusers:
     build: ./microUsers
@@ -43,8 +58,10 @@ services:
       SERVICE_ADDRESS: microusers
       SECRET_KEY: secret123
     depends_on:
-      - users_db
-      - consul
+      users_db:
+        condition: service_healthy
+      consul:
+        condition: service_started
     ports:
       - "5002:5002"
 
@@ -57,8 +74,10 @@ services:
       SERVICE_ADDRESS: microproducts
       SECRET_KEY: secret123
     depends_on:
-      - products_db
-      - consul
+      products_db:
+        condition: service_healthy
+      consul:
+        condition: service_started
     ports:
       - "5003:5003"
 
@@ -71,9 +90,12 @@ services:
       SERVICE_ADDRESS: microorders
       SECRET_KEY: secret123
     depends_on:
-      - orders_db
-      - consul
-      - microproducts
+      orders_db:
+        condition: service_healthy
+      products_db:
+        condition: service_healthy
+      consul:
+        condition: service_started
     ports:
       - "5004:5004"
 
@@ -86,5 +108,6 @@ services:
     ports:
       - "5001:5001"
 
-  volumes:
-    consul_data:
+volumes:
+  consul-data:
+

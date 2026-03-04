@@ -1,8 +1,9 @@
+import os
 from flask import Blueprint, request, jsonify, session
 from orders.models.order_model import Order, OrderItem
 from db.db import db
 import requests
-import os
+from consul_agent import discover_service_url
 
 order_controller = Blueprint("order_controller", __name__)
 
@@ -42,11 +43,25 @@ def get_order(order_id):
 def create_order():
     data = request.get_json() or {}
 
-    user_name = session.get("username")
-    user_email = session.get("email")
+    user_id = data.get("user_id")
 
-    if not user_name or not user_email:
+    if not user_id:
         return jsonify({"message": "Información de usuario inválida"}), 400
+
+    # Descubrir servicio de usuarios
+    try:
+        user_service_url = discover_service_url("microusers")
+    except Exception as e:
+        return jsonify({"message": str(e)}), 500
+
+    resp = requests.get(f"{user_service_url}/api/users/{user_id}", timeout=5)
+
+    if resp.status_code != 200:
+        return jsonify({"message": "Usuario no existe"}), 404
+
+    user_data = resp.json()
+    user_name = user_data.get("name")
+    user_email = user_data.get("email")
 
     products = data.get("products")
     if not products or not isinstance(products, list):

@@ -26,4 +26,9 @@ pip3 install flask-cors
 pip3 install Flask-MySQLdb
 pip install Flask-SQLAlchemy
 
-pip3 install pymysql requests flask-consulate consulate
+# Install Docker and compose plugin so we can run containers inside the VM
+sudo apt install -y docker.io docker-compose-plugin
+sudo usermod -aG docker vagrant
+# the group change will take effect on next login (vagrant ssh)
+
+pip3 install pymysql requests flask-consulate consulate six

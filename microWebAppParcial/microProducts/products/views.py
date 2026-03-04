@@ -4,6 +4,7 @@ from db.db import db
 from flask_cors import CORS
 from flask_consulate import Consul
 import os, time
+from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy import text
 
@@ -21,14 +22,22 @@ db.init_app(app)
 app.register_blueprint(product_controller)
 
 def wait_db():
-    with app.app_context():
-        for _ in range(30):
-            try:
-                db.session.execute(text("SELECT 1"))
-                return
-            except OperationalError:
-                time.sleep(1)
-        raise RuntimeError("DB not ready")
+    db_url = os.getenv("DATABASE_URL")
+    engine = create_engine(db_url)
+
+    retries = 20
+    while retries > 0:
+        try:
+            connection = engine.connect()
+            connection.close()
+            print("Database ready!")
+            return
+        except OperationalError:
+            print("Database not ready, waiting...")
+            retries -= 1
+            time.sleep(3)
+
+    raise RuntimeError("Database not ready after retries")
 
 @app.route("/healthcheck")
 def healthcheck():
@@ -45,16 +54,10 @@ with app.app_context():
         db.session.add(Product(name="Cafe", description="250g", price=18000, quantity=10))
         db.session.commit()
 
-consul = Consul(app=app)
-service_addr = os.getenv("SERVICE_ADDRESS", "microproducts")
-consul.register_service(
-    name="microproducts",
-    interval="10s",
-    tags=["products", "api"],
-    port=5003,
-    address=service_addr,
-    httpcheck=f"http://{service_addr}:5003/healthcheck",
-)
+from consul_agent import register_service
+
+# register with consul using helper (address/port picked up from env)
+register_service(app, name="microproducts", port=5003, tags=["products", "api"])
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5003)
